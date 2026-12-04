@@ -125,9 +125,9 @@ async function buildVisitorId(request) {
   return { visitor, ip };
 }
 
-function readNumber(result) {
+function readCount(result) {
   const row = result?.results?.[0];
-  return Number(row?.pv ?? row?.uv ?? 0) || 0;
+  return Number(row?.n ?? 0) || 0;
 }
 
 // 归属地：复用 ipinfo 的多上游查询（自带缓存）。
@@ -175,39 +175,35 @@ async function fillVisitorGeo(db, visitor, ip) {
   }
 }
 
-async function readStats(db, path) {
-  const statements = [
-    db.prepare(`SELECT pv FROM ${SITE_TABLE} WHERE id = 1`),
-    // site_uv 按需求返回「访问次数合计」（visits 相加），不是独立访客数
-    db.prepare(`SELECT COALESCE(SUM(visits), 0) AS uv FROM ${VISITOR_TABLE}`),
-  ];
-  if (path) {
-    statements.push(
-      db.prepare(`SELECT pv FROM ${PAGE_TABLE} WHERE path = ?`).bind(path),
-    );
-  }
-  const results = await db.batch(statements);
-  const data = {
-    site_pv: readNumber(results[0]),
-    site_uv: readNumber(results[1]),
+async function readStats(db) {
+  const results = await db.batch([
+    // site_pv：总访问量，stats_pages 全表 pv 之和
+    db.prepare(`SELECT COALESCE(SUM(pv), 0) AS n FROM ${PAGE_TABLE}`),
+    // page_pv：总阅读量，不含首页 pv 之和
+    db.prepare(
+      `SELECT COALESCE(SUM(pv), 0) AS n FROM ${PAGE_TABLE} WHERE path <> '/'`,
+    ),
+    // visitor：总访客量，stats_visitors 全表 visits 之和
+    db.prepare(`SELECT COALESCE(SUM(visits), 0) AS n FROM ${VISITOR_TABLE}`),
+    // site_uv：总访客数，visitor 为主键，一行即一个独立访客
+    db.prepare(`SELECT COUNT(DISTINCT visitor) AS n FROM ${VISITOR_TABLE}`),
+  ]);
+  return {
+    site_pv: readCount(results[0]),
+    page_pv: readCount(results[1]),
+    visitor: readCount(results[2]),
+    site_uv: readCount(results[3]),
   };
-  if (path) {
-    data.path = path;
-    data.page_pv = readNumber(results[2]);
-  }
-  return data;
 }
 
-// GET /v1/stats[?path=/xxx]
+// GET /v1/stats
 export async function handleStats(c) {
   const db = c.env?.STATS_DB;
   if (!db) return c.json({ error: "统计数据库未绑定" }, 500);
   await ensureSchema(db);
 
   c.header("Cache-Control", "no-store");
-  const path = c.req.query("path");
-  const data = await readStats(db, path ? normalizePath(path) : "");
-  return c.json({ success: true, data });
+  return c.json({ success: true, data: await readStats(db) });
 }
 
 // POST /v1/stats   body: { path }
@@ -245,18 +241,22 @@ export async function handleReport(c) {
 
   try {
     await db.batch([
-      db
-        .prepare(
-          `INSERT INTO ${SITE_TABLE} (id, pv, updated_at) VALUES (1, 1, ?)
-           ON CONFLICT(id) DO UPDATE SET pv = pv + 1, updated_at = excluded.updated_at`,
-        )
-        .bind(now),
+      // 先写页面表，再把 stats_site.pv 覆盖成全表汇总，避免历史差值一直累积
       db
         .prepare(
           `INSERT INTO ${PAGE_TABLE} (path, pv, updated_at) VALUES (?, 1, ?)
            ON CONFLICT(path) DO UPDATE SET pv = pv + 1, updated_at = excluded.updated_at`,
         )
         .bind(path, now),
+      db
+        .prepare(
+          `INSERT INTO ${SITE_TABLE} (id, pv, updated_at)
+           VALUES (1, (SELECT COALESCE(SUM(pv), 0) FROM ${PAGE_TABLE}), ?)
+           ON CONFLICT(id) DO UPDATE SET
+             pv = excluded.pv,
+             updated_at = excluded.updated_at`,
+        )
+        .bind(now),
       // country 只在还没值时用边缘国家码兜底，否则会把 geo 查到的中文名覆盖成两位码
       db
         .prepare(
@@ -312,7 +312,7 @@ export async function handleReport(c) {
   }
 
   c.header("Cache-Control", "no-store");
-  return c.json({ success: true, data: await readStats(db, path) });
+  return c.json({ success: true, data: await readStats(db) });
 }
 
 export const meta = {
@@ -322,8 +322,8 @@ export const meta = {
     {
       method: "GET",
       path: "",
-      description: "站点统计（总访问量 / 总访客数）",
-      params: "?path=/xxx 可选，附带该页面 PV",
+      description: "站点统计（总访问量 / 总阅读量 / 总访客量 / 总访客数）",
+      params: "",
     },
     {
       method: "POST",

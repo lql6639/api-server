@@ -11,8 +11,14 @@
 
 ## 统计口径
 
-- **总访问量 PV**：每次上报 +1，SPA 路由切换各算一次。
-- **总访客数 UV**：`IPv4 /24`、`IPv6 /48` 网段 + `User-Agent` 做 SHA-256 后取前 24 位，去重计数，不存原始 IP。
+| 字段       | 含义         | 计算方式                                      |
+| ---------- | ------------ | --------------------------------------------- |
+| `site_pv`  | 总访问量 PV  | `stats_pages` 全表 `pv` 之和                  |
+| `page_pv`  | 总阅读量 PV  | `stats_pages` 中 `path <> '/'` 的 `pv` 之和    |
+| `visitor`  | 总访客量 UV  | `stats_visitors` 全表 `visits` 之和            |
+| `site_uv`  | 总访客数 UV  | `stats_visitors` 独立访客数（`visitor` 去重）  |
+
+- 访客标识：`IPv4 /24`、`IPv6 /48` 网段 + `User-Agent` 做 SHA-256 后取前 24 位，同一标识只占一行，不存原始 IP。
 - 爬虫 / 预渲染 / 命令行 UA（bot、spider、crawler、curl、wget 等）不计入，返回 `{ "skipped": true }`。
 
 ## 调用示例
@@ -21,7 +27,6 @@
 
 ```bash
 curl 'https://server.lovlin.cn/v1/stats'
-curl 'https://server.lovlin.cn/v1/stats?path=/posts/2026/0921.html'
 ```
 
 ### 上报访问（公开）
@@ -52,17 +57,10 @@ fetch('https://server.lovlin.cn/v1/stats', {
   "success": true,
   "data": {
     "site_pv": 1280,
-    "site_uv": 316
+    "page_pv": 860,
+    "visitor": 316,
+    "site_uv": 41
   }
-}
-```
-
-带 `?path=` 时额外返回该页面 PV：
-
-```json
-{
-  "success": true,
-  "data": { "site_pv": 1280, "site_uv": 316, "path": "/posts/2026/0921.html", "page_pv": 42 }
 }
 ```
 
@@ -83,10 +81,10 @@ fetch('https://server.lovlin.cn/v1/stats', {
 
 ## 数据表
 
-| 表              | 说明                                     |
-| --------------- | ---------------------------------------- |
-| `stats_site`    | 站点累计 PV（单行，`id = 1`）            |
-| `stats_pages`   | 按路径累计 PV                            |
-| `stats_visitors`| 访客表（一人一行），`site_uv` = `SUM(visits)`   |
+| 表              | 说明                                        |
+| --------------- | ------------------------------------------- |
+| `stats_site`    | 站点累计 PV（单行，`id = 1`），每次上报同步为 `stats_pages` 全表 `pv` 之和，不参与读取 |
+| `stats_pages`   | 按路径累计 PV，供 `site_pv` / `page_pv` 聚合 |
+| `stats_visitors`| 访客表（一人一行），供 `visitor` / `site_uv` 聚合 |
 
 首次访问时自动建表，无需手动初始化。
