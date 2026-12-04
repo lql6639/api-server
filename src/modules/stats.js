@@ -175,8 +175,8 @@ async function fillVisitorGeo(db, visitor, ip) {
   }
 }
 
-async function readStats(db) {
-  const results = await db.batch([
+async function readStats(db, path) {
+  const statements = [
     // site_pv：总访问量，stats_pages 全表 pv 之和
     db.prepare(`SELECT COALESCE(SUM(pv), 0) AS n FROM ${PAGE_TABLE}`),
     // page_pv：总阅读量，不含首页 pv 之和
@@ -187,23 +187,43 @@ async function readStats(db) {
     db.prepare(`SELECT COALESCE(SUM(visits), 0) AS n FROM ${VISITOR_TABLE}`),
     // site_uv：总访客数，visitor 为主键，一行即一个独立访客
     db.prepare(`SELECT COUNT(DISTINCT visitor) AS n FROM ${VISITOR_TABLE}`),
-  ]);
-  return {
+  ];
+  if (path) {
+    // 单页 PV 单独用 path_pv，避免和全站总阅读量 page_pv 混淆
+    statements.push(
+      db
+        .prepare(
+          `SELECT COALESCE(pv, 0) AS n FROM ${PAGE_TABLE} WHERE path = ?`,
+        )
+        .bind(path),
+    );
+  }
+  const results = await db.batch(statements);
+  const data = {
     site_pv: readCount(results[0]),
     page_pv: readCount(results[1]),
     visitor: readCount(results[2]),
     site_uv: readCount(results[3]),
   };
+  if (path) {
+    data.path = path;
+    data.path_pv = readCount(results[4]);
+  }
+  return data;
 }
 
-// GET /v1/stats
+// GET /v1/stats[?path=/xxx]
 export async function handleStats(c) {
   const db = c.env?.STATS_DB;
   if (!db) return c.json({ error: "统计数据库未绑定" }, 500);
   await ensureSchema(db);
 
   c.header("Cache-Control", "no-store");
-  return c.json({ success: true, data: await readStats(db) });
+  const path = c.req.query("path");
+  return c.json({
+    success: true,
+    data: await readStats(db, path ? normalizePath(path) : ""),
+  });
 }
 
 // POST /v1/stats   body: { path }
@@ -312,7 +332,7 @@ export async function handleReport(c) {
   }
 
   c.header("Cache-Control", "no-store");
-  return c.json({ success: true, data: await readStats(db) });
+  return c.json({ success: true, data: await readStats(db, path) });
 }
 
 export const meta = {
@@ -323,7 +343,7 @@ export const meta = {
       method: "GET",
       path: "",
       description: "站点统计（总访问量 / 总阅读量 / 总访客量 / 总访客数）",
-      params: "",
+      params: "?path=/xxx",
     },
     {
       method: "POST",
