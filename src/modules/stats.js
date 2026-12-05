@@ -77,8 +77,8 @@ function parseUa(ua) {
 
   let os = "其它";
   if (/Windows NT/i.test(s)) os = "Windows";
-  else if (/iPhone|iPad|iPod/i.test(s)) os = "iOS";
-  else if (/Mac OS X/i.test(s)) os = "macOS";
+  else if (/iPhone|iPad|iPod/i.test(s)) os = "IOS";
+  else if (/Mac OS X/i.test(s)) os = "MacOS";
   else if (/Android/i.test(s)) os = "Android";
   else if (/Linux/i.test(s)) os = "Linux";
 
@@ -179,9 +179,11 @@ async function readStats(db, path) {
   const statements = [
     // site_pv：总访问量，stats_pages 全表 pv 之和
     db.prepare(`SELECT COALESCE(SUM(pv), 0) AS n FROM ${PAGE_TABLE}`),
-    // page_pv：总阅读量，不含首页 pv 之和
+    // page_pv：总阅读量，只统计 /posts/ 下的文章 pv
+    // 首页、/page/2、分类页、标签页、友链等内容页不计入
     db.prepare(
-      `SELECT COALESCE(SUM(pv), 0) AS n FROM ${PAGE_TABLE} WHERE path <> '/'`,
+      `SELECT COALESCE(SUM(pv), 0) AS n FROM ${PAGE_TABLE}
+        WHERE path LIKE '/posts/%' AND path <> '/posts/'`,
     ),
     // visitor：总访客量，stats_visitors 全表 visits 之和
     db.prepare(`SELECT COALESCE(SUM(visits), 0) AS n FROM ${VISITOR_TABLE}`),
@@ -189,7 +191,7 @@ async function readStats(db, path) {
     db.prepare(`SELECT COUNT(DISTINCT visitor) AS n FROM ${VISITOR_TABLE}`),
   ];
   if (path) {
-    // 单页 PV 单独用 path_pv，避免和全站总阅读量 page_pv 混淆
+    // 单页 PV 单独用 path_pv，避免和文章总阅读量 page_pv 混淆
     statements.push(
       db
         .prepare(
@@ -342,7 +344,7 @@ export const meta = {
     {
       method: "GET",
       path: "",
-      description: "站点统计（总访问量 / 总阅读量 / 总访客量 / 总访客数）",
+      description: "站点统计（总访问量 / 文章总阅读量 / 总访客量 / 总访客数）",
       params: "?path=/xxx",
     },
     {

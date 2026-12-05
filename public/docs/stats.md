@@ -14,7 +14,7 @@
 | 字段      | 含义        | 计算方式                                        |
 | --------- | ----------- | ----------------------------------------------- |
 | `site_pv` | 总访问量 PV | `stats_pages` 全表 `pv` 之和                    |
-| `page_pv` | 总阅读量 PV | `stats_pages` 中 `path <> '/'` 的 `pv` 之和     |
+| `page_pv` | 总阅读量 PV | `stats_pages` 全表 `/posts/` 下的文章 `pv` 之和 |
 | `visitor` | 总访客量 UV | `stats_visitors` 全表 `visits` 之和             |
 | `site_uv` | 总访客数 UV | `stats_visitors` 独立访客数（`visitor` 去重）   |
 | `path_pv` | 单页 PV     | 带 `?path=` 时返回，`stats_pages` 该路径的 `pv` |
