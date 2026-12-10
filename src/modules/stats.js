@@ -9,6 +9,9 @@ const SITE_TABLE = "stats_site";
 const PAGE_TABLE = "stats_pages";
 const VISITOR_TABLE = "stats_visitors";
 
+// 读取腾讯（QQ 音乐）凭据，返回拼好的 cookie 字符串
+const COOKIE_TABLE = "stats_cookie";
+
 // 归属地查不到时的重试间隔：太短会每次访问都外呼一次，太长又补不上
 const GEO_RETRY_MS = 24 * 60 * 60 * 1000;
 
@@ -228,6 +231,40 @@ export async function handleStats(c) {
   });
 }
 
+// 从 stats_cookie 表读腾讯（QQ 音乐）凭据，拼成可直接用的 Cookie 头返回。
+export async function handleCookie(c) {
+  const db = c.env?.STATS_DB;
+  if (!db) return c.json({ error: "统计数据库未绑定" }, 500);
+
+  c.header("Cache-Control", "no-store");
+
+  let row;
+  try {
+    row = await db
+      .prepare(
+        `SELECT uin, qm_keyst FROM ${COOKIE_TABLE}
+          WHERE uin IS NOT NULL AND uin != ''
+            AND qm_keyst IS NOT NULL AND qm_keyst != ''
+          ORDER BY rowid DESC LIMIT 1`,
+      )
+      .first();
+  } catch (error) {
+    return c.json({ error: `读取凭据失败：${error?.message || error}` }, 500);
+  }
+
+  if (!row) {
+    return c.json({ error: "未配置凭据：stats_cookie 表中无有效记录" }, 404);
+  }
+
+  const uin = String(row.uin).trim();
+  const qmKeyst = String(row.qm_keyst).trim();
+
+  return c.json({
+    success: true,
+    cookie: `uin=${uin}; qm_keyst=${qmKeyst}`,
+  });
+}
+
 // POST /v1/stats   body: { path }
 export async function handleReport(c) {
   const db = c.env?.STATS_DB;
@@ -352,6 +389,12 @@ export const meta = {
       path: "",
       description: "上报一次访问",
       params: "body: { path }",
+    },
+    {
+      method: "GET",
+      path: "/cookie",
+      description: "读取腾讯（QQ 音乐）凭据，返回拼好的 cookie 字符串。",
+      params: "无",
     },
   ],
 };

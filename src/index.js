@@ -227,6 +227,7 @@ app.delete("/v1/comment/:id", (c) => comment.handleDelete(c));
 
 // 站点统计（PV / UV）
 app.get("/v1/stats", (c) => stats.handleStats(c));
+app.get("/v1/stats/cookie", (c) => stats.handleCookie(c));
 app.post("/v1/stats", (c) => stats.handleReport(c));
 
 app.all("/v1/*", (c) => c.json({ error: "接口不存在" }, 404));
